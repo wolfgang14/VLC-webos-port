@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Settings: languages and their saved form (app_settings.hpp).
+#define WNK_TEST_MAIN
+#include "wnk_test.hpp"
+
+#include "app_settings.hpp"
+
+#include <string>
+
+using namespace vplayer;
+
+TEST("language_matches") {
+    CHECK(language_matches("eng", "en"));
+    CHECK(language_matches("en", "en"));
+    CHECK(language_matches("EN", "en"));
+    CHECK(language_matches("ger", "de"));
+    CHECK(language_matches("deu", "de"));
+    CHECK(language_matches("fre", "fr"));
+    CHECK(language_matches("fra", "fr"));
+    CHECK(language_matches("pt-BR", "pt"));
+    CHECK(language_matches("nep", "ne"));
+    CHECK(!language_matches("fre", "en"));
+    CHECK(!language_matches("", "en"));
+    CHECK(!language_matches("und", "en"));
+    CHECK(!language_matches("eng", ""));
+}
+
+TEST("languages_listed_have_codes") {
+    for (const auto &l : languages()) {
+        CHECK(std::string(l.code).size() == 2);
+        CHECK(language_matches(l.code, l.code));
+    }
+}
+
+TEST("settings_json_languages") {
+    AppSettings s;
+    s.audio_language = "fr";
+    s.subtitle_language = "any";
+    const AppSettings back = settings_from_json(settings_json(s));
+    CHECK_EQ(back.audio_language, std::string("fr"));
+    CHECK_EQ(back.subtitle_language, std::string("any"));
+    const AppSettings old = settings_from_json("{\"resume\":false}");  // saved before languages existed
+    CHECK(old.audio_language.empty());
+    CHECK(old.subtitle_language.empty());
+    CHECK(!old.resume);
+}
+
+TEST("settings_json_opus_passthrough") {
+    AppSettings s;
+    CHECK(!s.opus_passthrough);
+    CHECK(!settings_from_json("{}").opus_passthrough);
+    s.opus_passthrough = true;
+    CHECK(settings_from_json(settings_json(s)).opus_passthrough);
+    s.opus_passthrough = false;
+    CHECK(!settings_from_json(settings_json(s)).opus_passthrough);
+}
+
+TEST("settings_json_views") {
+    AppSettings s;
+    s.views["browse"] = ViewPrefs{true, 1};
+    s.views["playlists"] = ViewPrefs{true, 0};
+    const AppSettings back = settings_from_json(settings_json(s));
+    CHECK_EQ(back.views.size(), size_t{2});
+    CHECK(back.views.at("browse") == (ViewPrefs{true, 1}));
+    CHECK(back.views.at("playlists") == (ViewPrefs{true, 0}));
+    const AppSettings old = settings_from_json("{\"resume\":true}");  // saved before views existed
+    CHECK(old.views.empty());
+    const AppSettings bad = settings_from_json("{\"views\":{\"music\":{\"list\":true,\"sort\":7},\"x\":3}}");
+    CHECK_EQ(bad.views.size(), size_t{1});
+    CHECK_EQ(bad.views.at("music").sort, 2);  // clamped
+    CHECK(bad.views.at("music").list);
+}
+
+TEST("settings_json_bar") {
+    AppSettings s;
+    CHECK_EQ(s.bar_opacity, 100);
+    CHECK_EQ(s.bar_margin, 0);
+    CHECK_EQ(s.bar_hide_s, 4);
+    CHECK(!s.skip_buttons);
+    s.bar_opacity = 60;
+    s.bar_margin = 104;
+    s.bar_hide_s = 7;
+    s.skip_buttons = true;
+    const AppSettings back = settings_from_json(settings_json(s));
+    CHECK_EQ(back.bar_opacity, 60);
+    CHECK_EQ(back.bar_margin, 104);
+    CHECK_EQ(back.bar_hide_s, 7);
+    CHECK(back.skip_buttons);
+    const AppSettings old = settings_from_json("{}");
+    CHECK_EQ(old.bar_opacity, 100);
+    CHECK_EQ(old.bar_margin, 0);
+    CHECK_EQ(old.bar_hide_s, 4);
+    CHECK(!old.skip_buttons);  // hidden by default, for stored settings too
+    const AppSettings out = settings_from_json("{\"bar_opacity\":5,\"bar_margin\":999,\"bar_hide_s\":0}");
+    CHECK_EQ(out.bar_opacity, 40);
+    CHECK_EQ(out.bar_margin, 160);
+    CHECK_EQ(out.bar_hide_s, 1);
+    CHECK_EQ(settings_from_json("{\"bar_hide_s\":99}").bar_hide_s, 10);
+}
+
+// How subtitles look: the defaults (white, a normal black outline, no box, bottom), a round trip,
+// clamping, and the settings before it (a yellow colour, a dark box).
+TEST("settings_json_subtitles") {
+    const SubtitleLook d;
+    CHECK_EQ(d.colour, 0xFFFFFFu);
+    CHECK_EQ(d.outline, 2);
+    CHECK(!d.box());
+    CHECK_EQ(d.position, static_cast<int>(SubtitleLook::Bottom));
+    CHECK(settings_from_json("{}").subtitles == d);
+
+    AppSettings s;
+    s.subtitles.size = 3;
+    s.subtitles.colour = 0x00FFFF;
+    s.subtitles.transparency = 30;
+    s.subtitles.outline = 4;
+    s.subtitles.outline_colour = 0x800000;
+    s.subtitles.outline_transparency = 20;
+    s.subtitles.box_colour = 0x000080;
+    s.subtitles.box_transparency = 40;
+    s.subtitles.position = SubtitleLook::Right;
+    s.subtitles.margin = 150;
+    CHECK(settings_from_json(settings_json(s)).subtitles == s.subtitles);
+
+    const SubtitleLook out = settings_from_json(
+        "{\"subtitles\":{\"size\":9,\"colour\":-5,\"transparency\":95,\"outline\":7,\"box_transparency\":120,"
+        "\"position\":4,\"margin\":999}}").subtitles;
+    CHECK_EQ(out.size, 3);
+    CHECK_EQ(out.colour, 0u);
+    CHECK_EQ(out.transparency, 90);
+    CHECK_EQ(out.outline, 4);
+    CHECK_EQ(out.box_transparency, 100);
+    CHECK_EQ(out.position, 3);
+    CHECK_EQ(out.margin, 300);
+
+    const SubtitleLook before = settings_from_json("{\"subtitle_size\":2,\"subtitle_colour\":1,\"subtitle_box\":true}").subtitles;
+    CHECK_EQ(before.size, 2);
+    CHECK_EQ(before.colour, 0xFFFF00u);
+    CHECK(before.box());
+    CHECK_EQ(before.box_transparency, 35);
+    CHECK_EQ(before.outline, 0);
+    // The old keys are not written any more.
+    CHECK(settings_json(s).find("subtitle_box") == std::string::npos);
+}
+
+// The clock: the defaults (off, top right, 5 px in, M, HH:MM, white with a normal black outline),
+// the settings before it, a round trip and clamping.
+TEST("settings_json_clock") {
+    const ClockLook d;
+    CHECK(!d.show);
+    CHECK_EQ(d.corner, static_cast<int>(ClockLook::TopRight));
+    CHECK_EQ(d.margin_x, 5);
+    CHECK_EQ(d.margin_y, 5);
+    CHECK_EQ(d.size, 2);
+    CHECK(d.leading_zero);
+    CHECK(!d.ampm);
+    CHECK_EQ(d.colour, 0xFFFFFFu);
+    CHECK_EQ(d.outline, 2);
+    CHECK(settings_from_json("{}").clock == d);
+
+    AppSettings s;
+    s.clock.show = true;
+    s.clock.corner = ClockLook::BottomLeft;
+    s.clock.margin_x = 40;
+    s.clock.margin_y = 100;
+    s.clock.size = 4;
+    s.clock.leading_zero = false;
+    s.clock.ampm = true;
+    s.clock.colour = 0xFFFF00;
+    s.clock.transparency = 30;
+    s.clock.outline = 0;
+    s.clock.outline_colour = 0x000080;
+    s.clock.outline_transparency = 50;
+    CHECK(settings_from_json(settings_json(s)).clock == s.clock);
+
+    const ClockLook out = settings_from_json(
+        "{\"clock\":{\"show\":1,\"corner\":-1,\"margin_x\":500,\"margin_y\":-3,\"size\":9,\"ampm\":1,"
+        "\"colour\":-5,\"transparency\":95,\"outline\":7}}").clock;
+    CHECK(!out.show);  // not a boolean: the default
+    CHECK_EQ(out.corner, 0);
+    CHECK_EQ(out.margin_x, 100);
+    CHECK_EQ(out.margin_y, 0);
+    CHECK_EQ(out.size, 4);
+    CHECK(!out.ampm);
+    CHECK_EQ(out.colour, 0u);
+    CHECK_EQ(out.transparency, 90);
+    CHECK_EQ(out.outline, 4);
+}
+
+// The clock in the app's own screens: off by default, a round trip and clamping.
+TEST("settings_json_ui_clock") {
+    const UiClock d;
+    CHECK_EQ(d.mode, static_cast<int>(UiClock::Off));
+    CHECK(d.right);
+    CHECK(!d.bottom);
+    CHECK_EQ(d.margin_x, 4);
+    CHECK_EQ(d.margin_y, 4);
+    CHECK_EQ(d.size, 1);
+    CHECK_EQ(d.transparency, 0);
+    CHECK(d.leading_zero);
+    CHECK(!d.ampm);
+    CHECK(settings_from_json("{}").ui_clock == d);
+
+    AppSettings s;
+    s.ui_clock.mode = UiClock::Accent;
+    s.ui_clock.right = false;
+    s.ui_clock.margin_x = 16;
+    s.ui_clock.margin_y = 20;
+    s.ui_clock.bottom = true;
+    s.ui_clock.size = 2;
+    s.ui_clock.transparency = 40;
+    s.ui_clock.leading_zero = false;
+    s.ui_clock.ampm = true;
+    CHECK(settings_from_json(settings_json(s)).ui_clock == s.ui_clock);
+    CHECK(settings_from_json(settings_json(s)).clock == s.clock);  // the player's clock untouched
+
+    const UiClock out = settings_from_json(
+        "{\"ui_clock\":{\"mode\":7,\"right\":0,\"margin_x\":-4,\"margin_y\":99,\"size\":-1,"
+        "\"bottom\":1,\"transparency\":95}}").ui_clock;
+    CHECK_EQ(out.mode, 2);
+    CHECK(out.right);  // not a boolean: the default
+    CHECK_EQ(out.margin_x, 4);  // never under 4 px
+    CHECK_EQ(out.margin_y, 40);
+    CHECK_EQ(out.size, 0);
+    CHECK(!out.bottom);  // not a boolean: the default
+    CHECK_EQ(out.transparency, 90);
+    CHECK(settings_from_json("{\"ui_clock\":{\"margin_y\":0}}").ui_clock.margin_y == 4);
+    // Its format is its own: the player clock's does not change it.
+    AppSettings p;
+    p.clock.ampm = true;
+    p.clock.leading_zero = false;
+    const UiClock pc = settings_from_json(settings_json(p)).ui_clock;
+    CHECK(pc.leading_zero);
+    CHECK(!pc.ampm);
+}
+
+TEST("subtitle_colours") {
+    CHECK_EQ(subtitle_colours().size(), size_t{17});
+    CHECK_EQ(subtitle_colours()[0].rgb, 0xFFFFFFu);  // white first
+    bool orange = false;  // the accent (col::accent, the seek bar's)
+    for (const auto &c : subtitle_colours()) orange |= std::string(c.name) == "Orange" && c.rgb == 0xFF8A00u;
+    CHECK(orange);
+    CHECK_EQ(outline_fraction(0), 0.0f);
+    CHECK(outline_fraction(4) > outline_fraction(2));
+}
+
+TEST("settings_json_root_usb_share") {
+    CHECK(!AppSettings{}.root_usb_share);                         // off by default
+    CHECK(!settings_from_json("{\"resume\":true}").root_usb_share);  // saved before it existed
+    AppSettings s;
+    s.root_usb_share = true;
+    CHECK(settings_from_json(settings_json(s)).root_usb_share);
+    CHECK(!settings_from_json("{\"root_usb_share\":\"yes\"}").root_usb_share);  // not a boolean
+}
+
+TEST("settings_json_ui_language") {
+    CHECK(AppSettings{}.ui_language.empty());                        // the TV's by default
+    CHECK(settings_from_json("{\"resume\":true}").ui_language.empty());  // saved before it existed
+    AppSettings s;
+    s.ui_language = "uk";
+    CHECK_EQ(settings_from_json(settings_json(s)).ui_language, std::string("uk"));
+    CHECK(settings_from_json("{\"ui_language\":3}").ui_language.empty());  // not a string
+}
+
+TEST("settings_json_theme") {
+    CHECK(AppSettings{}.theme.empty());                        // the default theme
+    CHECK(settings_from_json("{\"resume\":true}").theme.empty());  // saved before it existed
+    AppSettings s;
+    s.theme = "midnight";
+    CHECK_EQ(settings_from_json(settings_json(s)).theme, std::string("midnight"));
+    CHECK(settings_from_json("{\"theme\":7}").theme.empty());  // not a string
+}

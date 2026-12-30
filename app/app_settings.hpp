@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The viewer's settings, kept in the app's key/value store as JSON:
+//   software_only   decode with libVLC only, never the TV's decoder ("Decoder" in Settings)
+//   resume          start files where they stopped ("Continue where I stopped")
+//   subtitles       how text subtitles look, on both decoding paths (the player panel's "Player" tab)
+//   views           each screen's list or grid view and sort order ("browse", "network", ...)
+//   bar_opacity, bar_margin, bar_hide_s, skip_buttons   the player's control bar (the same tab)
+//   clock           the clock over the playing video (the same tab)
+//   ui_clock        the clock in the app's own screens, in a corner ("Clock" in Settings)
+//   root_usb_share  share USB drives the TV kept from the app, through Homebrew Channel's root
+//                   service ("Share USB drives with root" in Settings; root_usb.hpp)
+//   ui_language     the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
+//   theme           the colour theme picked in Settings ("midnight"); empty: the default (ui/palette.hpp).
+//                   Applied at the next start, from its copy in a file (read_theme_cache)
+#pragma once
+
+#include "clock_look.hpp"
+#include "subtitle_look.hpp"
+
+#include "wnk/async/async.hpp"
+#include "wnk/storage/kv.hpp"
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace vplayer {
+
+// A screen's view: a list instead of the grid, and its sort (SortMode: 0 name, 1 newest, 2 oldest).
+struct ViewPrefs {
+    bool list = false;
+    int sort = 0;
+    bool operator==(const ViewPrefs &o) const { return list == o.list && sort == o.sort; }
+};
+
+struct AppSettings {
+    bool software_only = false;
+    bool resume = true;
+    SubtitleLook subtitles;
+    bool audio_pcm = false;         // the TV decoder always gets decoded PCM (no passthrough, no AC-3)
+    bool opus_passthrough = false;  // software-decode Opus to PCM 48kHz by default (LG webOS HW rejects compressed Opus)
+    bool disc_menus = true;         // DVD and Blu-ray images start at their menu (the software path)
+    std::string audio_language;     // ISO 639-1 ("en"); empty: the file's default track
+    std::string subtitle_language;  // ISO 639-1; "any": the first track; empty: as the file says
+    // Text subtitles that are not UTF-8 and declare no encoding: an iconv name ("Windows-1251");
+    // empty: Automatic, from the subtitle or UI language (subtitle_encoding.hpp)
+    std::string subtitle_encoding;
+    std::map<std::string, ViewPrefs> views;  // by screen
+    int bar_opacity = 100;  // no longer used: the control bar is always opaque (kept for stored settings)
+    int bar_margin = 0;    // its distance from the screen's bottom edge (0..160; 0: a band across the screen)
+    int bar_hide_s = 4;    // it hides after this many idle seconds of playing video (1..10)
+    bool skip_buttons = false;  // its −10 s / +10 s buttons beside play
+    ClockLook clock;
+    UiClock ui_clock;
+    bool root_usb_share = false;  // run scripts/usb-mount.sh as root for unshared drives (root_usb.hpp)
+    std::string ui_language;  // the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
+    std::string theme;        // the colour theme's id ("midnight"); empty: the default (ui/palette.hpp)
+};
+
+// The languages offered in Settings (name, ISO 639-1 code), in the order shown.
+struct Language {
+    const char *name;  // English, N_() marked: shown as tr(name)
+    const char *code;
+};
+const std::vector<Language> &languages();
+// Whether a track's language tag ("eng", "en", "ger", "deu", "pt-BR"...) is `code` (ISO 639-1).
+bool language_matches(const std::string &track_language, const std::string &code);
+
+std::string settings_json(const AppSettings &s);
+AppSettings settings_from_json(const std::string &json);
+// Blocking (a worker). The defaults when nothing is stored or it cannot be read.
+AppSettings read_settings(wnk::storage::KeyValueStore *store);
+// The same, but nothing when there is no store or reading failed (the defaults: none were stored).
+std::optional<AppSettings> read_settings_checked(wnk::storage::KeyValueStore *store);
+void save_settings(wnk::storage::KeyValueStore *store, const AppSettings &s, wnk::async::WorkerPool &pool);
+
+}  // namespace vplayer
